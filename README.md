@@ -1,5 +1,8 @@
 # Obsidian MCP Bridge
 
+[![CI](https://github.com/hardes11/obsidian-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/hardes11/obsidian-mcp/actions/workflows/ci.yml)
+[![License: 0BSD](https://img.shields.io/badge/license-0BSD-blue.svg)](./LICENSE)
+
 A general-purpose Obsidian plugin that embeds a dual-transport **Model Context Protocol (MCP)** server directly inside Obsidian, turning any vault into structured, persistent agent memory (LLM wiki) for **Claude Code, Claude Desktop, Cursor, Codex, OpenCode, Antigravity**, and any standard MCP client.
 
 > Repository slug note: previously named `obsidian-opencode-mcp-plugin`; GitHub automatically redirects the old URL to [`hardes11/obsidian-mcp`](https://github.com/hardes11/obsidian-mcp).
@@ -53,6 +56,12 @@ Direct HTTP / SSE (OpenCode, stream-based clients)     McpHttpServer (127.0.0.1:
   - **Vector Search** (`vector-search`) + running **Ollama** — required for `vault_semantic_search` and `vault_semantic_search_graph`
 
 ## Installation
+
+### From Prebuilt Release / BRAT
+
+You can install prebuilt binaries (`main.js`, `manifest.json`, and `obsidian-mcp-stdio.js`) from [GitHub Releases](https://github.com/hardes11/obsidian-mcp/releases), or install via the Obsidian **BRAT** plugin using `https://github.com/hardes11/obsidian-mcp`.
+
+### From Source
 
 Clone the repository **outside** your Obsidian vault so `.git` and `node_modules` stay out of `.obsidian`:
 
