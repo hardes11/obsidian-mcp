@@ -1,0 +1,35 @@
+# Editor / IDE
+.vscode/
+*.iml
+.idea/
+
+# Dependencies & lockfile
+node_modules/
+package-lock.json
+
+# Compiled plugin & CLI bundles (built via npm run build / build:cli; attached to GitHub Releases)
+main.js
+obsidian-mcp-stdio.js
+
+# Sourcemaps & logs
+*.map
+*.log
+*.tsbuildinfo
+
+# Obsidian runtime state
+data.json
+
+# OS / Python / Env
+.DS_Store
+__pycache__/
+*.pyc
+.env
+
+# Development / test artifacts
+tmp/
+*.backup
+*.patch
+test-*.js
+.playwright-mcp/
+.opencode/
+github-readme-*.png

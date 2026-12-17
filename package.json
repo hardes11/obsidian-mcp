@@ -1,0 +1,48 @@
+{
+  "name": "obsidian-mcp",
+  "version": "0.1.0",
+  "description": "Embedded dual-transport MCP server for Obsidian — vault files, metadata, backlinks, Dataview, Graph-RAG, and LLM token counting for any MCP client.",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "typecheck": "tsc -noEmit -skipLibCheck",
+    "build": "npm run typecheck && node esbuild.config.mjs production",
+    "build:cli": "node esbuild-cli.config.mjs",
+    "test": "node scripts/run-tests.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hardes11/obsidian-mcp.git"
+  },
+  "homepage": "https://github.com/hardes11/obsidian-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/hardes11/obsidian-mcp/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "obsidian",
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "cursor",
+    "rag",
+    "graph-rag",
+    "dataview",
+    "llm",
+    "ai-agents"
+  ],
+  "author": "William Hardesty",
+  "license": "0BSD",
+  "dependencies": {
+    "tokenizer-core": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.30",
+    "builtin-modules": "3.3.0",
+    "esbuild": "^0.25.5",
+    "obsidian": "latest",
+    "typescript": "^5.8.3"
+  }
+}
