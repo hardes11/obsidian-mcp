@@ -7,6 +7,8 @@ A general-purpose Obsidian plugin that embeds a dual-transport **Model Context P
 
 > Repository slug note: previously named `obsidian-opencode-mcp-plugin`; GitHub automatically redirects the old URL to [`hardes11/obsidian-mcp`](https://github.com/hardes11/obsidian-mcp).
 
+![Obsidian MCP Bridge Demo](./assets/demo.gif)
+
 ## Architecture
 
 ```
