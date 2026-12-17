@@ -109,12 +109,13 @@ export class McpHttpServer {
 			this.server = server;
 
 			server.on("error", (error: any) => {
-				if (error.code === "EADDRINUSE") {
+				const err = error instanceof Error ? error : new Error(String(error));
+				if (error?.code === "EADDRINUSE") {
 					console.error(`[MCP Bridge] Port ${port} is in use`);
-					reject(error);
+					reject(err);
 				} else {
-					console.error("[MCP Bridge] Server error:", error);
-					reject(error);
+					console.error("[MCP Bridge] Server error:", err);
+					reject(err);
 				}
 			});
 
@@ -593,7 +594,7 @@ export class McpHttpServer {
 			req.on("error", (err) => {
 				if (!rejected) {
 					rejected = true;
-					reject(err);
+					reject(err instanceof Error ? err : new Error(String(err)));
 				}
 			});
 		});

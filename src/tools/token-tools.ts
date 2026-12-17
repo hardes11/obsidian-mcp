@@ -58,7 +58,7 @@ export class TokenTools {
     if (!(adapter instanceof FileSystemAdapter)) {
       throw new Error("Local FileSystemAdapter is required to resolve tokenizer cache directory");
     }
-    const configDir = this.app.vault.configDir || ".obsidian";
+    const configDir = this.app.vault.configDir;
     return nodePath.join(adapter.getBasePath(), configDir, "plugins", "mcp-bridge", "tokenizers");
   }
 
@@ -71,7 +71,7 @@ export class TokenTools {
             const { path, model } = args || {};
             if (!path) return errorReply(reply, "path is required");
 
-            const configDir = this.app.vault.configDir || ".obsidian";
+            const configDir = this.app.vault.configDir;
             const rel = normalizeVaultRelPath(path, { configDir });
             if (scope.isRestricted && !scope.isPathAllowed(rel)) {
               return errorReply(reply, "Access denied by MCP scope");

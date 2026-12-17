@@ -1,0 +1,12 @@
+.mcp-bridge-status-running {
+	font-weight: 600;
+}
+
+.mcp-bridge-status-stopped {
+	font-weight: 600;
+}
+
+.mcp-bridge-endpoints {
+	font-size: 0.9em;
+	color: var(--text-muted);
+}

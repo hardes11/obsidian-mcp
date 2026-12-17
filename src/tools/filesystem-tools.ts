@@ -217,7 +217,7 @@ export class FilesystemTools {
     scope: PathScope,
     opts: { allowRoot?: boolean; allowNonExistent?: boolean; isDir?: boolean } = {}
   ): string {
-    const configDir = this.app.vault.configDir || ".obsidian";
+    const configDir = this.app.vault.configDir;
     const rel = normalizeVaultRelPath(rawPath, {
       allowRoot: opts.allowRoot,
       configDir,
@@ -245,7 +245,7 @@ export class FilesystemTools {
   }
 
   private isConfigPath(p: string): boolean {
-    const cfg = (this.app.vault.configDir || ".obsidian").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+    const cfg = this.app.vault.configDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
     if (!cfg) return false;
     const lower = p.toLowerCase();
     return lower === cfg || lower.startsWith(cfg + "/");
@@ -285,7 +285,7 @@ export class FilesystemTools {
         const finish = () => {
           if (settled) return;
           settled = true;
-          clearTimeout(timer);
+          window.clearTimeout(timer);
           cache.offref(resolveRef);
           resolve();
         };
@@ -295,7 +295,7 @@ export class FilesystemTools {
             finish();
           }
         });
-        timer = setTimeout(finish, 500);
+        timer = window.setTimeout(finish, 500);
       });
       if (filesystemUnloadEpoch !== epochAtStart) return { count: 0, lines: [] };
 
@@ -306,7 +306,7 @@ export class FilesystemTools {
         Date.now() < deadline &&
         filesystemUnloadEpoch === epochAtStart
       ) {
-        await new Promise<void>((r) => setTimeout(r, 100));
+        await new Promise<void>((r) => window.setTimeout(r, 100));
       }
 
       if (filesystemUnloadEpoch === epochAtStart && !sawOwnResolve) {
@@ -317,14 +317,14 @@ export class FilesystemTools {
           const finish = () => {
             if (settled) return;
             settled = true;
-            clearTimeout(timer);
+            window.clearTimeout(timer);
             cache.offref(resolveRef);
             resolve();
           };
           resolveRef = cache.on("resolve", (f: any) => {
             if (!f || f.path === normalizedPath) finish();
           });
-          timer = setTimeout(finish, 500);
+          timer = window.setTimeout(finish, 500);
         });
       }
       if (filesystemUnloadEpoch !== epochAtStart) return { count: 0, lines: [] };
@@ -523,7 +523,7 @@ export class FilesystemTools {
                     }
                   } else {
                     await this.app.workspace.openLinkText(file.path, "", true);
-                    const leaf = this.app.workspace.activeLeaf;
+                    const leaf = this.app.workspace.getMostRecentLeaf();
                     const view = leaf?.view as any;
                     if (view?.editor) {
                       const pos = { line: Math.max(0, editLine - 1), ch: 0 };

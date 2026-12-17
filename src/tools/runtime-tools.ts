@@ -112,7 +112,7 @@ export class RuntimeTools {
     scope: PathScope,
     opts: { allowNonExistent?: boolean } = {}
   ): string {
-    const configDir = this.app.vault.configDir || ".obsidian";
+    const configDir = this.app.vault.configDir;
     const rel = normalizeVaultRelPath(rawPath, { configDir });
     if (scope.isRestricted && !scope.isPathAllowed(rel)) {
       throw new Error("Access denied by MCP scope");
@@ -371,12 +371,12 @@ export class RuntimeTools {
         handler: async (_args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
           try {
             const leaves = this.app.workspace.getLeavesOfType("markdown");
-            const activeLeaf =
-              (this.app.workspace as any).getMostRecentLeaf?.() ?? this.app.workspace.activeLeaf;
+            const activeLeaf = this.app.workspace.getMostRecentLeaf();
 
             const tabs = leaves
               .map((leaf) => {
-                const viewFile = (leaf.view as any)?.file as TFile | undefined;
+                const rawFile = (leaf.view as any)?.file;
+                const viewFile = rawFile instanceof TFile ? rawFile : null;
                 return {
                   path: viewFile?.path ?? null,
                   name: viewFile?.name ?? null,
@@ -415,31 +415,30 @@ export class RuntimeTools {
             }
 
             if (!foregroundRequested) {
-              const leaves = (this.app.workspace as any).getLeavesOfType("markdown");
+              const leaves = this.app.workspace.getLeavesOfType("markdown");
               const existingLeaf = newLeaf
                 ? null
-                : leaves.find((l: any) => (l.view as any)?.file?.path === file.path);
+                : leaves.find((l) => (l.view as any)?.file?.path === file.path);
               let target = existingLeaf;
               let created = false;
               let prevActive: any = null;
               if (!target) {
-                const activeLeaf =
-                  (this.app.workspace as any).getMostRecentLeaf?.() ?? null;
+                const activeLeaf = this.app.workspace.getMostRecentLeaf();
                 const inactiveTab = newLeaf
                   ? null
-                  : leaves.find((l: any) => l !== activeLeaf && !l.getViewState?.().pinned);
+                  : leaves.find((l) => l !== activeLeaf && !l.getViewState().pinned);
                 if (inactiveTab) {
                   target = inactiveTab;
                 } else {
                   prevActive = activeLeaf;
-                  target = (this.app.workspace as any).getLeaf("tab");
+                  target = this.app.workspace.getLeaf("tab");
                   created = true;
                 }
               }
               await target.openFile(file, { active: false });
               if (created && prevActive) {
                 try {
-                  (this.app.workspace as any).setActiveLeaf(prevActive, { focus: false });
+                  this.app.workspace.setActiveLeaf(prevActive, { focus: false });
                 } catch {
                   // best-effort focus restore only
                 }
@@ -461,7 +460,7 @@ export class RuntimeTools {
 
             await this.app.workspace.openLinkText(file.path, "", newLeaf);
             if (line && typeof line === "number") {
-              const leaf = this.app.workspace.activeLeaf;
+              const leaf = this.app.workspace.getMostRecentLeaf();
               const view = leaf?.view as any;
               if (view?.editor) {
                 const pos = { line: Math.max(0, line - 1), ch: 0 };

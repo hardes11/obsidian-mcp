@@ -26,7 +26,7 @@ if [ "${#VAULT_TARGETS[@]}" -eq 0 ]; then
     exit 1
 fi
 
-REQUIRED_FILES=("main.js" "manifest.json")
+REQUIRED_FILES=("main.js" "manifest.json" "styles.css")
 for file in "${REQUIRED_FILES[@]}"; do
     if [ ! -f "$file" ]; then
         echo "Error: $file not found. Run 'npm run build' first."

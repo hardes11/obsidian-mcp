@@ -39,9 +39,9 @@ export default class McpBridgePlugin extends Plugin {
     await this.startHttpServer();
   }
 
-  async onunload() {
+  onunload(): void {
     setFilesystemToolsUnloaded(true);
-    await this.httpServer?.stop();
+    void this.httpServer?.stop();
   }
 
   getAuthToken(): string {
@@ -115,7 +115,7 @@ export default class McpBridgePlugin extends Plugin {
 
       const config: McpHttpServerConfig = {
         onMessage: (request: McpRequest, reply: any, scope) => {
-          this.toolRegistry.handleToolCall(request, reply, scope);
+          void this.toolRegistry.handleToolCall(request, reply, scope);
         },
         onReload: async () => {
           const plugins = (this.app as any).plugins;

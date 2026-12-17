@@ -46,17 +46,19 @@ export class McpBridgeSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           });
 
-        text.inputEl.addEventListener("blur", async () => {
-          const value = text.getValue();
-          const port = parseInt(value, 10);
-          if (isNaN(port) || port < 1024 || port > 65535) {
-            text.setValue(this.plugin.settings.mcpHttpPort.toString());
-            return;
-          }
-          if (port !== this.plugin.httpServer?.serverPort) {
-            await this.plugin.restartServer();
-            this.display();
-          }
+        text.inputEl.addEventListener("blur", () => {
+          void (async () => {
+            const value = text.getValue();
+            const port = parseInt(value, 10);
+            if (isNaN(port) || port < 1024 || port > 65535) {
+              text.setValue(this.plugin.settings.mcpHttpPort.toString());
+              return;
+            }
+            if (port !== this.plugin.httpServer?.serverPort) {
+              await this.plugin.restartServer();
+              this.display();
+            }
+          })();
         });
       });
 
@@ -119,7 +121,7 @@ export class McpBridgeSettingTab extends PluginSettingTab {
         });
       });
 
-    const configDir = this.app.vault.configDir || ".obsidian";
+    const configDir = this.app.vault.configDir;
     new Setting(containerEl)
       .setName("Token cache directory")
       .setDesc(
@@ -146,20 +148,18 @@ export class McpBridgeSettingTab extends PluginSettingTab {
     const summaryLine = statusEl.createDiv();
 
     if (port) {
-      summaryLine.createSpan({ text: "Running", cls: "mod-success" }).style.fontWeight = "600";
+      summaryLine.createSpan({ text: "Running", cls: ["mod-success", "mcp-bridge-status-running"] });
       summaryLine.createSpan({
         text: ` on 127.0.0.1:${port} (${clients} active SSE ${clients === 1 ? "client" : "clients"})`,
       });
 
-      const endpointsEl = statusEl.createDiv();
-      endpointsEl.style.fontSize = "0.9em";
-      endpointsEl.style.color = "var(--text-muted)";
+      const endpointsEl = statusEl.createDiv({ cls: "mcp-bridge-endpoints" });
       endpointsEl.createSpan({ text: "SSE: " });
       endpointsEl.createEl("code", { text: `http://127.0.0.1:${port}/sse` });
       endpointsEl.createSpan({ text: "  |  Streamable POST: " });
       endpointsEl.createEl("code", { text: `http://127.0.0.1:${port}/mcp` });
     } else {
-      summaryLine.createSpan({ text: "Not running", cls: "mod-warning" }).style.fontWeight = "600";
+      summaryLine.createSpan({ text: "Not running", cls: ["mod-warning", "mcp-bridge-status-stopped"] });
     }
   }
 }
