@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+      - run: npm run build:cli
+      - run: npm test
+
+      - name: Verify bundle size below Obsidian Sync 5 MB limit
+        run: |
+          SIZE=$(wc -c < main.js)
+          echo "main.js size: ${SIZE} bytes"
+          if [ "$SIZE" -ge 5000000 ]; then
+            echo "Error: main.js exceeds 5,000,000 bytes"
+            exit 1
+          fi
+
+      - name: Verify tag matches manifest.json version
+        run: |
+          MANIFEST_VER=$(node -p "require('./manifest.json').version")
+          if [ "$GITHUB_REF_NAME" != "$MANIFEST_VER" ]; then
+            echo "Error: tag $GITHUB_REF_NAME != manifest version $MANIFEST_VER"
+            exit 1
+          fi
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            main.js manifest.json styles.css \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

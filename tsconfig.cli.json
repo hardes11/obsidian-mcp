@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": [
+      "ES2020"
+    ]
+  },
+  "include": [
+    "cli/**/*.ts",
+    "src/shared/token-store.ts",
+    "src/shared/path-scope.ts"
+  ],
+  "exclude": [
+    "node_modules/**/*"
+  ]
+}

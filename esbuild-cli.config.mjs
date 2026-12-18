@@ -7,7 +7,7 @@ await esbuild.build({
 	banner: {
 		js: banner,
 	},
-	entryPoints: ["src/cli.ts"],
+	entryPoints: ["cli/obsidian-mcp-stdio.ts"],
 	bundle: true,
 	external: [],
 	format: "cjs",

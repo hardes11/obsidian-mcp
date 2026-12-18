@@ -1,16 +1,22 @@
 import { App, FileSystemAdapter, TFile } from "obsidian";
 import { ToolImplementation, ToolDefinition } from "../shared/tool-registry";
+import { McpReplyFunction } from "../mcp/types";
 import { withMutationLock, waitForCacheResolve } from "../shared/mutation-queue";
 import type { McpBridgeSettings } from "../settings";
 import { PathScope, UNRESTRICTED_SCOPE, tryNormalizeScopePath } from "../shared/path-scope";
 import { normalizeVaultRelPath, assertRealPathInsideVault } from "../shared/vault-path";
+import {
+  textReply,
+  errorReply,
+  getErrorMessage,
+  MarkdownViewExt,
+  ObsidianAppExt,
+} from "../shared/tool-helpers";
 
-function textReply(reply: (msg: any) => void, text: string): void {
-  reply({ result: { content: [{ type: "text", text }] } });
-}
-
-function errorReply(reply: (msg: any) => void, message: string): void {
-  reply({ error: { code: -32603, message } });
+interface DataviewPluginExt {
+  api?: {
+    queryMarkdown(query: string): Promise<unknown>;
+  };
 }
 
 function escapeRegex(s: string): string {
@@ -133,10 +139,7 @@ export class RuntimeTools {
   }
 
   private collectBacklinks(targetPath: string, scope: PathScope): string[] {
-    const resolvedLinks = ((this.app.metadataCache as any).resolvedLinks || {}) as Record<
-      string,
-      Record<string, number>
-    >;
+    const resolvedLinks = this.app.metadataCache.resolvedLinks || {};
     const backlinks: string[] = [];
     for (const [source, links] of Object.entries(resolvedLinks)) {
       if (scope.isRestricted && !scope.isPathAllowed(source)) continue;
@@ -152,10 +155,15 @@ export class RuntimeTools {
       // --- rename_file ---
       {
         name: "rename_file",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
             await withMutationLock(async () => {
-              const { from, to } = args || {};
+              const from = typeof args.from === "string" ? args.from : "";
+              const to = typeof args.to === "string" ? args.to : "";
               if (!from || !to) return errorReply(reply, "from and to are required");
 
               const safeFrom = this.resolveSafePath(from, scope);
@@ -167,9 +175,6 @@ export class RuntimeTools {
                 return errorReply(reply, "Access denied by MCP scope");
               }
 
-              // For unrestricted scopes, delegate directly to Obsidian's FileManager so
-              // all wikilinks, embeds, aliases/widths, markdown links, and self-links
-              // are updated consistently using Obsidian's native rewriter.
               if (!scope.isRestricted) {
                 await this.app.fileManager.renameFile(file, safeTo);
                 await waitForCacheResolve(this.app, [safeTo]);
@@ -177,18 +182,13 @@ export class RuntimeTools {
                 return;
               }
 
-              // Restricted scopes: rewrite links ONLY in in-scope notes so out-of-scope
-              // notes are never mutated.
               const oldName = file.basename;
               const newName = (safeTo.split("/").pop() || safeTo).replace(/\.[^/.]+$/, "");
               const oldNameExt = file.name;
               const newNameExt = safeTo.split("/").pop() || safeTo;
               const oldPath = file.path;
 
-              const resolvedLinks = ((this.app.metadataCache as any).resolvedLinks || {}) as Record<
-                string,
-                Record<string, number>
-              >;
+              const resolvedLinks = this.app.metadataCache.resolvedLinks || {};
               const affectedFiles = new Set<string>();
               for (const [sourcePath, links] of Object.entries(resolvedLinks)) {
                 if (links[oldPath]) affectedFiles.add(sourcePath);
@@ -196,7 +196,7 @@ export class RuntimeTools {
 
               for (const f of this.app.vault.getMarkdownFiles()) {
                 const cache = this.app.metadataCache.getFileCache(f);
-                const allRefs = [...(cache?.embeds ?? []), ...(cache?.links ?? [])] as any[];
+                const allRefs = [...(cache?.embeds ?? []), ...(cache?.links ?? [])];
                 for (const ref of allRefs) {
                   if (
                     ref.link === oldPath ||
@@ -210,7 +210,7 @@ export class RuntimeTools {
                 }
               }
 
-              await this.app.vault.rename(file, safeTo);
+              await this.app.fileManager.renameFile(file, safeTo);
 
               let updatedCount = 0;
               const writtenPaths: string[] = [];
@@ -253,17 +253,21 @@ export class RuntimeTools {
               await waitForCacheResolve(this.app, [safeTo, ...writtenPaths]);
               textReply(reply, `Renamed (${updatedCount} links updated): ${safeFrom} → ${safeTo}`);
             });
-          } catch (err: any) {
-            errorReply(reply, `rename_file failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `rename_file failed: ${getErrorMessage(err)}`);
           }
         },
       },
       // --- get_backlinks ---
       {
         name: "get_backlinks",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
-            const { path } = args || {};
+            const path = typeof args.path === "string" ? args.path : "";
             if (!path) return errorReply(reply, "path is required");
 
             const safePath = this.resolveSafePath(path, scope);
@@ -275,17 +279,21 @@ export class RuntimeTools {
 
             const backlinks = this.collectBacklinks(file.path, scope);
             textReply(reply, backlinks.length ? backlinks.join("\n") : "No backlinks found");
-          } catch (err: any) {
-            errorReply(reply, `get_backlinks failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `get_backlinks failed: ${getErrorMessage(err)}`);
           }
         },
       },
       // --- get_metadata ---
       {
         name: "get_metadata",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
-            const { path } = args || {};
+            const path = typeof args.path === "string" ? args.path : "";
             if (!path) return errorReply(reply, "path is required");
 
             const safePath = this.resolveSafePath(path, scope);
@@ -302,18 +310,17 @@ export class RuntimeTools {
             }
 
             const frontmatter = cache.frontmatter ?? {};
-            const tags = (cache.tags ?? []).map((t: any) => t.tag);
-            const headings = (cache.headings ?? []).map((h: any) => ({
+            const tags = (cache.tags ?? []).map((t) => t.tag);
+            const headings = (cache.headings ?? []).map((h) => ({
               level: h.level,
               text: h.heading,
-              // Expose 1-indexed line numbers to match vault_read's offset/limit convention.
               line: h.position?.start?.line != null ? h.position.start.line + 1 : null,
             }));
 
             const srcDir = file.path.includes("/")
               ? file.path.slice(0, file.path.lastIndexOf("/"))
               : "";
-            const rawLinks = (cache.links ?? []).map((l: any) => l.link as string);
+            const rawLinks = (cache.links ?? []).map((l) => l.link);
             const links = scope.isRestricted
               ? rawLinks.filter((linkTarget) => {
                   const baseTarget = (linkTarget || "").split("#")[0].split("^")[0].trim();
@@ -335,23 +342,29 @@ export class RuntimeTools {
               reply,
               JSON.stringify({ note: file.path, frontmatter, tags, headings, links, backlinks }, null, 2)
             );
-          } catch (err: any) {
-            errorReply(reply, `get_metadata failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `get_metadata failed: ${getErrorMessage(err)}`);
           }
         },
       },
       // --- query_dataview ---
       {
         name: "query_dataview",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
             if (scope.isRestricted && !scope.isToolAllowed("query_dataview")) {
               return errorReply(reply, "Access denied by MCP scope");
             }
-            const { query } = args || {};
+            const query = args.query;
             if (!query || typeof query !== "string") return errorReply(reply, "query is required");
 
-            const dvPlugin = (this.app as any).plugins?.plugins?.["dataview"];
+            const dvPlugin = (this.app as ObsidianAppExt).plugins?.plugins?.dataview as
+              | DataviewPluginExt
+              | undefined;
             if (!dvPlugin) return errorReply(reply, "Dataview plugin is not installed or not enabled");
 
             const api = dvPlugin.api;
@@ -360,26 +373,30 @@ export class RuntimeTools {
             const result = await api.queryMarkdown(query);
             const text = typeof result === "string" ? result : JSON.stringify(result, null, 2);
             textReply(reply, text);
-          } catch (err: any) {
-            errorReply(reply, `query_dataview failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `query_dataview failed: ${getErrorMessage(err)}`);
           }
         },
       },
       // --- get_open_tabs ---
       {
         name: "get_open_tabs",
-        handler: async (_args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          _args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
             const leaves = this.app.workspace.getLeavesOfType("markdown");
             const activeLeaf = this.app.workspace.getMostRecentLeaf();
 
             const tabs = leaves
               .map((leaf) => {
-                const rawFile = (leaf.view as any)?.file;
-                const viewFile = rawFile instanceof TFile ? rawFile : null;
+                const viewFile = (leaf.view as MarkdownViewExt).file;
+                const safeFile = viewFile instanceof TFile ? viewFile : null;
                 return {
-                  path: viewFile?.path ?? null,
-                  name: viewFile?.name ?? null,
+                  path: safeFile?.path ?? null,
+                  name: safeFile?.name ?? null,
                   active: leaf === activeLeaf,
                   pinned: leaf.getViewState().pinned ?? false,
                 };
@@ -387,17 +404,24 @@ export class RuntimeTools {
               .filter((tab) => !scope.isRestricted || !tab.path || scope.isPathAllowed(tab.path));
 
             textReply(reply, JSON.stringify(tabs, null, 2));
-          } catch (err: any) {
-            errorReply(reply, `get_open_tabs failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `get_open_tabs failed: ${getErrorMessage(err)}`);
           }
         },
       },
       // --- open_note ---
       {
         name: "open_note",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
-            const { path, newLeaf = false, line, background = true } = args || {};
+            const path = typeof args.path === "string" ? args.path : "";
+            const newLeaf = Boolean(args.newLeaf);
+            const line = typeof args.line === "number" ? args.line : undefined;
+            const background = args.background === undefined ? true : Boolean(args.background);
             if (!path) return errorReply(reply, "path is required");
 
             const safePath = this.resolveSafePath(path, scope);
@@ -407,7 +431,7 @@ export class RuntimeTools {
               return errorReply(reply, "Access denied by MCP scope");
             }
 
-            let foregroundRequested = background === false;
+            let foregroundRequested = !background;
             let foregroundBlocked = false;
             if (foregroundRequested && !this.foregroundAllowed()) {
               foregroundRequested = false;
@@ -418,19 +442,17 @@ export class RuntimeTools {
               const leaves = this.app.workspace.getLeavesOfType("markdown");
               const existingLeaf = newLeaf
                 ? null
-                : leaves.find((l) => (l.view as any)?.file?.path === file.path);
-              let target = existingLeaf;
+                : leaves.find((l) => (l.view as MarkdownViewExt).file?.path === file.path);
+              let target = existingLeaf ?? null;
               let created = false;
-              let prevActive: any = null;
+              let prevActive = this.app.workspace.getMostRecentLeaf();
               if (!target) {
-                const activeLeaf = this.app.workspace.getMostRecentLeaf();
                 const inactiveTab = newLeaf
                   ? null
-                  : leaves.find((l) => l !== activeLeaf && !l.getViewState().pinned);
+                  : leaves.find((l) => l !== prevActive && !l.getViewState().pinned);
                 if (inactiveTab) {
                   target = inactiveTab;
                 } else {
-                  prevActive = activeLeaf;
                   target = this.app.workspace.getLeaf("tab");
                   created = true;
                 }
@@ -443,9 +465,9 @@ export class RuntimeTools {
                   // best-effort focus restore only
                 }
               }
-              if (line && typeof line === "number") {
-                const view = target.view as any;
-                if (view?.editor) {
+              if (line !== undefined) {
+                const view = target.view as MarkdownViewExt;
+                if (view.editor) {
                   const pos = { line: Math.max(0, line - 1), ch: 0 };
                   view.editor.setCursor(pos);
                   view.editor.scrollIntoView({ from: pos, to: pos }, true);
@@ -453,15 +475,15 @@ export class RuntimeTools {
               }
               textReply(
                 reply,
-                `Opened (background${foregroundBlocked ? ", foreground blocked by setting" : ""}): ${file.path}${line ? ` at line ${line}` : ""}`
+                `Opened (background${foregroundBlocked ? ", foreground blocked by setting" : ""}): ${file.path}${line !== undefined ? ` at line ${line}` : ""}`
               );
               return;
             }
 
             await this.app.workspace.openLinkText(file.path, "", newLeaf);
-            if (line && typeof line === "number") {
+            if (line !== undefined) {
               const leaf = this.app.workspace.getMostRecentLeaf();
-              const view = leaf?.view as any;
+              const view = leaf ? (leaf.view as MarkdownViewExt) : null;
               if (view?.editor) {
                 const pos = { line: Math.max(0, line - 1), ch: 0 };
                 view.editor.setCursor(pos);
@@ -470,10 +492,10 @@ export class RuntimeTools {
             }
             textReply(
               reply,
-              `Opened: ${file.path}${newLeaf ? " (new split)" : ""}${line ? ` at line ${line}` : ""}`
+              `Opened: ${file.path}${newLeaf ? " (new split)" : ""}${line !== undefined ? ` at line ${line}` : ""}`
             );
-          } catch (err: any) {
-            errorReply(reply, `open_note failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `open_note failed: ${getErrorMessage(err)}`);
           }
         },
       },

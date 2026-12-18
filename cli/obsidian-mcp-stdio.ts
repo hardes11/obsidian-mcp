@@ -1,11 +1,11 @@
-import * as readline from "readline";
-import { extractPortFromUrl, isLoopbackHost, readPortToken } from "./shared/token-store";
-import { SCOPE_HEADERS } from "./shared/path-scope";
+import * as readline from "node:readline";
+import { extractPortFromUrl, isLoopbackHost, readPortToken } from "../src/shared/token-store";
+import { SCOPE_HEADERS } from "../src/shared/path-scope";
 
-const CLI_VERSION = "0.1.0";
+const CLI_VERSION = "0.1.1";
 
 function printHelp(): void {
-	console.log(`obsidian-mcp-stdio v${CLI_VERSION}
+	process.stdout.write(`obsidian-mcp-stdio v${CLI_VERSION}
 
 Stdio-to-HTTP/MCP proxy for Obsidian MCP Bridge.
 Reads JSON-RPC 2.0 requests from stdin, forwards to POST <url>/mcp with Bearer
@@ -23,7 +23,8 @@ Environment variables:
 
 Flags:
   -h, --help     Show this help message and exit
-  -v, --version  Show version and exit`);
+  -v, --version  Show version and exit
+`);
 }
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
@@ -32,7 +33,7 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
 }
 
 if (process.argv.includes("--version") || process.argv.includes("-v")) {
-	console.log(`obsidian-mcp-stdio ${CLI_VERSION}`);
+	process.stdout.write(`obsidian-mcp-stdio ${CLI_VERSION}\n`);
 	process.exit(0);
 }
 
@@ -43,8 +44,8 @@ const PLUGIN_URL = (process.env.OBSIDIAN_MCP_URL || "http://127.0.0.1:22360").re
 const PARSED_URL = new URL(PLUGIN_URL);
 const IS_LOOPBACK = isLoopbackHost(PARSED_URL.hostname);
 if (!IS_LOOPBACK && process.env.OBSIDIAN_MCP_ALLOW_REMOTE !== "1") {
-	console.error(
-		`[obsidian-mcp-stdio] Refusing non-loopback URL '${PLUGIN_URL}'. Set OBSIDIAN_MCP_ALLOW_REMOTE=1 with OBSIDIAN_MCP_TOKEN if intentional.`
+	process.stderr.write(
+		`[obsidian-mcp-stdio] Refusing non-loopback URL '${PLUGIN_URL}'. Set OBSIDIAN_MCP_ALLOW_REMOTE=1 with OBSIDIAN_MCP_TOKEN if intentional.\n`
 	);
 	process.exit(1);
 }
@@ -80,15 +81,23 @@ function resolveAuthToken(): string | null {
 	return readPortToken(TARGET_PORT);
 }
 
+type JsonRpcId = string | number | null;
+
 interface JsonRpcResponse {
 	jsonrpc: string;
-	id: string | number | null;
-	result?: any;
-	error?: any;
+	id: JsonRpcId;
+	result?: unknown;
+	error?: { code: number; message: string };
+}
+
+function getRequestId(request: Record<string, unknown>): JsonRpcId {
+	const raw = request.id;
+	if (typeof raw === "string" || typeof raw === "number") return raw;
+	return null;
 }
 
 async function postMcp(
-	request: any,
+	request: Record<string, unknown>,
 	token: string | null,
 	signal: AbortSignal
 ): Promise<Response> {
@@ -107,9 +116,10 @@ async function postMcp(
 	});
 }
 
-async function sendRequest(request: any): Promise<JsonRpcResponse> {
+async function sendRequest(request: Record<string, unknown>): Promise<JsonRpcResponse> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 120_000);
+	const reqId = getRequestId(request);
 
 	try {
 		const initialToken = resolveAuthToken();
@@ -126,7 +136,7 @@ async function sendRequest(request: any): Promise<JsonRpcResponse> {
 			const text = await response.text().catch(() => "");
 			return {
 				jsonrpc: "2.0",
-				id: request.id ?? null,
+				id: reqId,
 				error: {
 					code: -32603,
 					message: `HTTP ${response.status}: ${text}`,
@@ -135,36 +145,39 @@ async function sendRequest(request: any): Promise<JsonRpcResponse> {
 		}
 
 		if (response.status === 202) {
-			return { jsonrpc: "2.0", id: request.id ?? null, result: {} };
+			return { jsonrpc: "2.0", id: reqId, result: {} };
 		}
 
-		return response.json();
+		return (await response.json()) as JsonRpcResponse;
 	} finally {
 		clearTimeout(timeout);
 	}
 }
 
-async function handleLine(request: Record<string, any>): Promise<void> {
-	const hasId = request.id !== undefined && request.id !== null;
+async function handleLine(request: Record<string, unknown>): Promise<void> {
+	const rawId = request.id;
+	const hasId = typeof rawId === "string" || typeof rawId === "number";
 	try {
 		const response = await sendRequest(request);
 		if (hasId) {
 			process.stdout.write(JSON.stringify(response) + "\n");
 		}
-	} catch (err: any) {
-		if (err?.name === "AbortError") {
-			console.error("[obsidian-mcp-stdio] Request timed out");
+	} catch (err: unknown) {
+		const isAbort = err instanceof Error && err.name === "AbortError";
+		const msg = err instanceof Error ? err.message : String(err);
+		if (isAbort) {
+			process.stderr.write("[obsidian-mcp-stdio] Request timed out\n");
 		} else {
-			console.error("[obsidian-mcp-stdio] Error:", err?.message || String(err));
+			process.stderr.write(`[obsidian-mcp-stdio] Error: ${msg}\n`);
 		}
 
 		if (hasId) {
 			const errorResponse: JsonRpcResponse = {
 				jsonrpc: "2.0",
-				id: request.id,
+				id: rawId,
 				error: {
 					code: -32603,
-					message: err?.message || String(err),
+					message: msg,
 				},
 			};
 			process.stdout.write(JSON.stringify(errorResponse) + "\n");
@@ -172,10 +185,10 @@ async function handleLine(request: Record<string, any>): Promise<void> {
 	}
 }
 
-async function main() {
-	console.error("[obsidian-mcp-stdio] Connecting to", PLUGIN_URL);
+async function main(): Promise<void> {
+	process.stderr.write(`[obsidian-mcp-stdio] Connecting to ${PLUGIN_URL}\n`);
 	if (Object.keys(ACTIVE_SCOPE_HEADERS).length > 0) {
-		console.error("[obsidian-mcp-stdio] Active scope filter enabled");
+		process.stderr.write("[obsidian-mcp-stdio] Active scope filter enabled\n");
 	}
 
 	const rl = readline.createInterface({
@@ -193,24 +206,25 @@ async function main() {
 		try {
 			request = JSON.parse(trimmed);
 		} catch {
-			console.error("[obsidian-mcp-stdio] Invalid JSON on stdin");
+			process.stderr.write("[obsidian-mcp-stdio] Invalid JSON on stdin\n");
 			continue;
 		}
 
 		if (!request || typeof request !== "object" || Array.isArray(request)) {
-			console.error("[obsidian-mcp-stdio] Ignoring non-object JSON-RPC message");
+			process.stderr.write("[obsidian-mcp-stdio] Ignoring non-object JSON-RPC message\n");
 			continue;
 		}
 
-		const task = handleLine(request as Record<string, any>);
+		const task = handleLine(request as Record<string, unknown>);
 		inFlight.add(task);
-		task.finally(() => inFlight.delete(task));
+		void task.finally(() => inFlight.delete(task));
 	}
 
 	await Promise.allSettled(inFlight);
 }
 
-main().catch((err) => {
-	console.error("[obsidian-mcp-stdio] Fatal:", err);
+main().catch((err: unknown) => {
+	const msg = err instanceof Error ? err.stack || err.message : String(err);
+	process.stderr.write(`[obsidian-mcp-stdio] Fatal: ${msg}\n`);
 	process.exit(1);
 });

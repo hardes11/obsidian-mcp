@@ -1,6 +1,6 @@
-import * as http from "http";
-import * as crypto from "crypto";
-import { McpRequest, McpResponse, McpNotification } from "./types";
+import * as http from "node:http";
+import * as crypto from "node:crypto";
+import { McpRequest, McpResponse, McpNotification, Tool, JsonRpcId } from "./types";
 import {
 	PathScope,
 	UNRESTRICTED_SCOPE,
@@ -9,6 +9,7 @@ import {
 } from "../shared/path-scope";
 
 const DEFAULT_MAX_BODY_BYTES = 25 * 1024 * 1024;
+const timerApi = typeof window !== "undefined" ? window : globalThis;
 
 class PayloadTooLargeError extends Error {
 	constructor(limit: number) {
@@ -46,13 +47,17 @@ export interface McpHttpServerConfig {
 	onDisconnection?: () => void;
 	onReload?: () => Promise<void> | void;
 	serverInfo?: ServerInfo;
-	getToolDefinitions?: (scope?: PathScope) => import("./types").Tool[];
+	getToolDefinitions?: (scope?: PathScope) => Tool[];
 	getAuthToken?: () => string;
 	maxBodyBytes?: number;
 }
 
-function isPlainObject(value: unknown): value is Record<string, any> {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function getRpcId(value: unknown): JsonRpcId | null {
+	return typeof value === "string" || typeof value === "number" ? value : null;
 }
 
 function writeJsonResponse(
@@ -84,7 +89,7 @@ export class McpHttpServer {
 	async start(port = 22360): Promise<number> {
 		return new Promise((resolve, reject) => {
 			const server = http.createServer((req, res) => {
-				this.handleRequest(req, res).catch((err) => {
+				this.handleRequest(req, res).catch((err: unknown) => {
 					const status = err instanceof PayloadTooLargeError ? 413 : 500;
 					const message = err instanceof Error ? err.message : "Internal server error";
 					if (!res.headersSent && !res.writableEnded && !res.destroyed) {
@@ -108,19 +113,19 @@ export class McpHttpServer {
 			});
 			this.server = server;
 
-			server.on("error", (error: any) => {
-				const err = error instanceof Error ? error : new Error(String(error));
-				if (error?.code === "EADDRINUSE") {
+			server.on("error", (error: NodeJS.ErrnoException) => {
+				if (error.code === "EADDRINUSE") {
 					console.error(`[MCP Bridge] Port ${port} is in use`);
-					reject(err);
+					reject(error);
 				} else {
-					console.error("[MCP Bridge] Server error:", err);
-					reject(err);
+					console.error("[MCP Bridge] Server error:", error);
+					reject(error);
 				}
 			});
 
 			server.listen(port, "127.0.0.1", () => {
-				this.port = (server.address() as any)?.port ?? port;
+				const addr = server.address();
+				this.port = addr && typeof addr === "object" ? addr.port : port;
 				resolve(this.port);
 			});
 		});
@@ -128,7 +133,7 @@ export class McpHttpServer {
 
 	async stop(): Promise<void> {
 		for (const stream of this.activeStreams) {
-			clearInterval(stream.pingInterval);
+			timerApi.clearInterval(stream.pingInterval);
 			if (!stream.response.destroyed && !stream.response.writableEnded) {
 				stream.response.end();
 			}
@@ -141,7 +146,7 @@ export class McpHttpServer {
 		this.server = null;
 		if (!server) return;
 
-		(server as any).closeAllConnections?.();
+		server.closeAllConnections();
 		await new Promise<void>((resolve) => {
 			server.close(() => resolve());
 		});
@@ -156,7 +161,7 @@ export class McpHttpServer {
 	}
 
 	private dispatchRpcRequest(
-		request: Record<string, any>,
+		request: McpRequest,
 		reply: HttpReplyFunction,
 		scope: PathScope
 	): void {
@@ -167,7 +172,7 @@ export class McpHttpServer {
 					capabilities: { tools: {} },
 					serverInfo: this.config.serverInfo || {
 						name: "mcp-bridge",
-						version: "0.1.0",
+						version: "0.1.1",
 					},
 				},
 			});
@@ -186,7 +191,7 @@ export class McpHttpServer {
 		}
 
 		if (request.method === "tools/call") {
-			this.config.onMessage(request as McpRequest, reply, scope);
+			this.config.onMessage(request, reply, scope);
 			return;
 		}
 
@@ -225,10 +230,9 @@ export class McpHttpServer {
 			return;
 		}
 
-		// JSON-RPC notifications (no id) and notifications/* do not invoke tools.
+		const rpcId = getRpcId(request.id);
 		if (
-			request.id === undefined ||
-			request.id === null ||
+			rpcId === null ||
 			(typeof request.method === "string" && request.method.startsWith("notifications/"))
 		) {
 			if (!res.writableEnded && !res.destroyed) {
@@ -242,10 +246,17 @@ export class McpHttpServer {
 			writeJsonResponse(res, 400, {
 				jsonrpc: "2.0",
 				error: { code: -32600, message: "Invalid Request: method is required" },
-				id: request.id,
+				id: rpcId,
 			});
 			return;
 		}
+
+		const rpcRequest: McpRequest = {
+			jsonrpc: "2.0",
+			id: rpcId,
+			method: request.method,
+			params: isPlainObject(request.params) ? request.params : undefined,
+		};
 
 		const response = await new Promise<McpResponse>((resolve) => {
 			let settled = false;
@@ -254,20 +265,20 @@ export class McpHttpServer {
 				settled = true;
 				resolve({
 					jsonrpc: "2.0",
-					id: request.id,
+					id: rpcId,
 					...msg,
 				});
 			};
-			this.dispatchRpcRequest(request, reply, scope);
+			this.dispatchRpcRequest(rpcRequest, reply, scope);
 		});
 
 		writeJsonResponse(res, 200, response);
 	}
 
-	private async handleReload(
+	private handleReload(
 		req: http.IncomingMessage,
 		res: http.ServerResponse
-	): Promise<void> {
+	): void {
 		const scope = parseScopeFromHeaders(req.headers);
 		if (scope.isRestricted) {
 			writeJsonResponse(res, 403, { error: "Reload is not allowed for scoped clients" });
@@ -279,12 +290,12 @@ export class McpHttpServer {
 		}
 
 		writeJsonResponse(res, 202, { status: "reloading" });
-		setTimeout(() => {
+		timerApi.setTimeout(() => {
 			try {
-				void Promise.resolve(this.config.onReload?.()).catch((err) => {
+				void Promise.resolve(this.config.onReload?.()).catch((err: unknown) => {
 					console.error("[MCP Bridge] Reload error:", err);
 				});
-			} catch (err) {
+			} catch (err: unknown) {
 				console.error("[MCP Bridge] Reload error:", err);
 			}
 		}, 25);
@@ -294,7 +305,6 @@ export class McpHttpServer {
 		req: http.IncomingMessage,
 		res: http.ServerResponse
 	): Promise<void> {
-		// Reject cross-origin browser requests and DNS-rebinding Host headers
 		if (!this.validateOrigin(req) || !this.validateHost(req)) {
 			writeJsonResponse(res, 403, {
 				jsonrpc: "2.0",
@@ -306,7 +316,6 @@ export class McpHttpServer {
 			return;
 		}
 
-		// Require valid Bearer token on all endpoints
 		if (!this.validateAuth(req)) {
 			writeJsonResponse(
 				res,
@@ -337,7 +346,7 @@ export class McpHttpServer {
 
 		if (url.pathname === "/sse") {
 			if (req.method === "GET") {
-				await this.handleSSEConnection(req, res);
+				this.handleSSEConnection(req, res);
 			} else {
 				writeJsonResponse(res, 405, {
 					jsonrpc: "2.0",
@@ -383,7 +392,7 @@ export class McpHttpServer {
 			}
 		} else if (url.pathname === "/reload") {
 			if (req.method === "POST") {
-				await this.handleReload(req, res);
+				this.handleReload(req, res);
 			} else {
 				writeJsonResponse(res, 405, {
 					jsonrpc: "2.0",
@@ -402,10 +411,10 @@ export class McpHttpServer {
 		}
 	}
 
-	private async handleSSEConnection(
+	private handleSSEConnection(
 		req: http.IncomingMessage,
 		res: http.ServerResponse
-	): Promise<void> {
+	): void {
 		const accept = req.headers.accept || "";
 		if (!accept.includes("text/event-stream")) {
 			writeJsonResponse(res, 406, { error: "Must accept text/event-stream" });
@@ -427,9 +436,9 @@ export class McpHttpServer {
 			Connection: "keep-alive",
 		});
 
-		const pingInterval = setInterval(() => {
+		const pingInterval = timerApi.setInterval(() => {
 			if (res.destroyed || res.writableEnded) {
-				clearInterval(pingInterval);
+				timerApi.clearInterval(pingInterval);
 				return;
 			}
 			this.sendSSEMessage(res, "ping", new Date().toISOString());
@@ -448,7 +457,7 @@ export class McpHttpServer {
 		this.sendSSEMessage(res, "endpoint", messagesEndpoint);
 
 		req.on("close", () => {
-			clearInterval(pingInterval);
+			timerApi.clearInterval(pingInterval);
 			this.activeStreams.delete(stream);
 			this.sessions.delete(sessionId);
 			this.config.onDisconnection?.();
@@ -467,33 +476,41 @@ export class McpHttpServer {
 			return;
 		}
 
-		const session = this.sessions.get(sessionId)!;
+		const session = this.sessions.get(sessionId);
 		const reqScope = parseScopeFromHeaders(req.headers);
-		// Intersect so per-message headers can only narrow, never widen, session scope.
-		const scope = intersectPathScopes(session.scope || UNRESTRICTED_SCOPE, reqScope);
+		const scope = intersectPathScopes(session?.scope || UNRESTRICTED_SCOPE, reqScope);
 		const body = await this.readRequestBody(req);
-		let messages: any[];
+		let rawMessages: unknown[];
 
 		try {
-			const parsed = JSON.parse(body);
-			messages = Array.isArray(parsed) ? parsed : [parsed];
+			const parsed: unknown = JSON.parse(body);
+			rawMessages = Array.isArray(parsed) ? parsed : [parsed];
 		} catch {
 			writeJsonResponse(res, 400, { error: "Invalid JSON" });
 			return;
 		}
 
-		if (messages.length === 0 || !messages.every((msg) => isPlainObject(msg))) {
+		if (rawMessages.length === 0 || !rawMessages.every(isPlainObject)) {
 			writeJsonResponse(res, 400, { error: "Invalid JSON-RPC payload" });
 			return;
 		}
 
-		const requests = messages.filter(
-			(msg) =>
-				msg.id !== undefined &&
-				msg.id !== null &&
+		const requests: McpRequest[] = [];
+		for (const msg of rawMessages) {
+			const rpcId = getRpcId(msg.id);
+			if (
+				rpcId !== null &&
 				typeof msg.method === "string" &&
 				!msg.method.startsWith("notifications/")
-		);
+			) {
+				requests.push({
+					jsonrpc: "2.0",
+					id: rpcId,
+					method: msg.method,
+					params: isPlainObject(msg.params) ? msg.params : undefined,
+				});
+			}
+		}
 
 		if (requests.length === 0) {
 			if (!res.writableEnded && !res.destroyed) {
@@ -591,7 +608,7 @@ export class McpHttpServer {
 				}
 			});
 
-			req.on("error", (err) => {
+			req.on("error", (err: Error) => {
 				if (!rejected) {
 					rejected = true;
 					reject(err instanceof Error ? err : new Error(String(err)));

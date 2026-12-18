@@ -62,7 +62,11 @@ describe("McpHttpServer security and protocol", () => {
 						name: "echo_text",
 						allowedDataview: scope?.isToolAllowed("query_dataview") ?? true,
 					});
-					reply({ result: { content: [{ type: "text", text: args.text }] } });
+					reply({
+						result: {
+							content: [{ type: "text", text: typeof args.text === "string" ? args.text : "" }],
+						},
+					});
 				},
 			}
 		);

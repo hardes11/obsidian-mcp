@@ -1,21 +1,34 @@
+export type JsonRpcId = string | number;
+
 export interface McpRequest {
 	jsonrpc: "2.0";
-	id: string | number;
+	id: JsonRpcId;
 	method: string;
-	params?: any;
+	params?: Record<string, unknown>;
+}
+
+export interface McpTextContent {
+	type: "text";
+	text: string;
 }
 
 export interface McpResponse {
 	jsonrpc: "2.0";
-	id: string | number | null;
-	result?: any;
+	id: JsonRpcId | null;
+	result?: unknown;
 	error?: { code: number; message: string };
 }
 
 export interface McpNotification {
 	jsonrpc: "2.0";
 	method: string;
-	params?: any;
+	params?: Record<string, unknown>;
+}
+
+export interface ToolSchemaProperty {
+	type: string;
+	description?: string;
+	items?: { type: string };
 }
 
 export interface Tool {
@@ -23,7 +36,7 @@ export interface Tool {
 	description: string;
 	inputSchema: {
 		type: "object";
-		properties: Record<string, any>;
+		properties: Record<string, ToolSchemaProperty>;
 		required?: string[];
 	};
 }

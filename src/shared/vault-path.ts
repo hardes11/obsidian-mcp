@@ -1,5 +1,5 @@
-import * as fs from "fs";
-import * as path from "path";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type { PathScope } from "./path-scope";
 
 export interface NormalizeVaultPathOptions {
@@ -20,7 +20,7 @@ function isInsideBase(baseReal: string, candidate: string): boolean {
 /**
  * Validate and normalize a vault-relative path into canonical POSIX form.
  * Rejects traversal (".."), null bytes, Windows drive letters, leading "~",
- * and any path inside Obsidian's configuration directory (.obsidian by default).
+ * and any path inside Obsidian's configured config directory when supplied.
  */
 export function normalizeVaultRelPath(
 	rawPath: unknown,
@@ -58,8 +58,7 @@ export function normalizeVaultRelPath(
 		throw new Error("Path is required");
 	}
 
-	const cfgRaw = opts.configDir || ".obsidian";
-	const cfgNorm = cfgRaw
+	const cfgNorm = (opts.configDir || "")
 		.replace(/\\/g, "/")
 		.split("/")
 		.filter((s) => s.length > 0 && s !== ".")

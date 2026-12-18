@@ -1,5 +1,6 @@
-import { App, FileSystemAdapter } from "obsidian";
+import { App, EventRef, FileSystemAdapter, TAbstractFile } from "obsidian";
 import { ToolImplementation, ToolDefinition } from "../shared/tool-registry";
+import { McpReplyFunction, McpTextContent } from "../mcp/types";
 import { McpBridgeSettings } from "../settings";
 import { withMutationLock } from "../shared/mutation-queue";
 import { normalizePathPrefix } from "../obsidian/utils";
@@ -9,18 +10,14 @@ import {
   assertRealPathInsideVault,
   matchesPathPrefix,
 } from "../shared/vault-path";
-
-function textReply(reply: (msg: any) => void, text: string): void {
-  reply({ result: { content: [{ type: "text", text }] } });
-}
-
-function errorReply(reply: (msg: any) => void, message: string): void {
-  reply({ error: { code: -32603, message } });
-}
+import {
+  textReply,
+  errorReply,
+  getErrorMessage,
+  MarkdownViewExt,
+} from "../shared/tool-helpers";
 
 // --- Broken Link Auto-Lint ---
-// Set by main.ts onunload (true) / onload (false) so in-flight checks stop
-// polling cleanly after plugin disable/reload.
 let filesystemUnloadEpoch = 0;
 export function setFilesystemToolsUnloaded(v: boolean): void {
   if (v) filesystemUnloadEpoch++;
@@ -280,16 +277,16 @@ export class FilesystemTools {
       let sawOwnResolve = false;
       await new Promise<void>((resolve) => {
         let settled = false;
-        let resolveRef: any;
-        let timer: any;
+        let resolveRef: EventRef | null = null;
+        let timer: number | null = null;
         const finish = () => {
           if (settled) return;
           settled = true;
-          window.clearTimeout(timer);
-          cache.offref(resolveRef);
+          if (timer !== null) window.clearTimeout(timer);
+          if (resolveRef) cache.offref(resolveRef);
           resolve();
         };
-        resolveRef = cache.on("resolve", (f: any) => {
+        resolveRef = cache.on("resolve", (f: TAbstractFile | null) => {
           if (!f || f.path === normalizedPath) {
             sawOwnResolve = true;
             finish();
@@ -312,16 +309,16 @@ export class FilesystemTools {
       if (filesystemUnloadEpoch === epochAtStart && !sawOwnResolve) {
         await new Promise<void>((resolve) => {
           let settled = false;
-          let resolveRef: any;
-          let timer: any;
+          let resolveRef: EventRef | null = null;
+          let timer: number | null = null;
           const finish = () => {
             if (settled) return;
             settled = true;
-            window.clearTimeout(timer);
-            cache.offref(resolveRef);
+            if (timer !== null) window.clearTimeout(timer);
+            if (resolveRef) cache.offref(resolveRef);
             resolve();
           };
-          resolveRef = cache.on("resolve", (f: any) => {
+          resolveRef = cache.on("resolve", (f: TAbstractFile | null) => {
             if (!f || f.path === normalizedPath) finish();
           });
           timer = window.setTimeout(finish, 500);
@@ -391,17 +388,22 @@ export class FilesystemTools {
       // --- vault_read ---
       {
         name: "vault_read",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
-            const { path, filePath, offset = 1, limit = 2000 } = args || {};
-            const actualPath = path ?? filePath;
+            const actualPath = args.path ?? args.filePath;
+            const offset = typeof args.offset === "number" ? args.offset : 1;
+            const limit = typeof args.limit === "number" ? args.limit : 2000;
             if (!actualPath || typeof actualPath !== "string") {
               return errorReply(reply, "path is required");
             }
 
             const normalized = this.resolveSafePath(actualPath, scope);
-            const maxLimit = Math.min(Math.max(1, Math.floor(Number(limit) || 2000)), 10000);
-            const safeOffset = Math.max(1, Math.floor(Number(offset) || 1));
+            const maxLimit = Math.min(Math.max(1, Math.floor(limit || 2000)), 10000);
+            const safeOffset = Math.max(1, Math.floor(offset || 1));
 
             const stat = await this.app.vault.adapter.stat(normalized);
             if (!stat) {
@@ -418,19 +420,24 @@ export class FilesystemTools {
             const displayed = lines.slice(start, end).map((l, i) => `${start + i + 1}: ${l}`).join("\n");
 
             textReply(reply, displayed);
-          } catch (err: any) {
-            errorReply(reply, `vault_read failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `vault_read failed: ${getErrorMessage(err)}`);
           }
         },
       },
       // --- vault_write ---
       {
         name: "vault_write",
-        handler: (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) =>
+        handler: (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) =>
           withMutationLock(async () => {
             try {
-              const { path, filePath, content, openInObsidian } = args || {};
-              const actualPath = path ?? filePath;
+              const actualPath = args.path ?? args.filePath;
+              const content = args.content;
+              const openInObsidian = Boolean(args.openInObsidian);
               if (!actualPath || typeof actualPath !== "string") {
                 return errorReply(reply, "path is required");
               }
@@ -449,7 +456,7 @@ export class FilesystemTools {
                 if (file) await this.app.workspace.openLinkText(file.path, "", true);
               }
 
-              const blocks: any[] = [{ type: "text", text: `Written: ${normalized}${suppressed}` }];
+              const blocks: McpTextContent[] = [{ type: "text", text: `Written: ${normalized}${suppressed}` }];
               if (LINK_MARKER.test(content)) {
                 const broken = await this.checkBrokenLinks(normalized, scope);
                 if (broken.count > 0) {
@@ -460,21 +467,25 @@ export class FilesystemTools {
                 }
               }
               reply({ result: { content: blocks } });
-            } catch (err: any) {
-              errorReply(reply, `vault_write failed: ${err.message}`);
+            } catch (err: unknown) {
+              errorReply(reply, `vault_write failed: ${getErrorMessage(err)}`);
             }
           }),
       },
       // --- vault_edit ---
       {
         name: "vault_edit",
-        handler: (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) =>
+        handler: (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) =>
           withMutationLock(async () => {
             try {
-              const { path, filePath, old_string, oldString, new_string, newString, openInObsidian } = args || {};
-              const actualPath = path ?? filePath;
-              const actualOld = old_string ?? oldString;
-              const actualNew = new_string ?? newString;
+              const actualPath = args.path ?? args.filePath;
+              const actualOld = args.old_string ?? args.oldString;
+              const actualNew = args.new_string ?? args.newString;
+              const openInObsidian = Boolean(args.openInObsidian);
               if (!actualPath || typeof actualPath !== "string") {
                 return errorReply(reply, "path is required");
               }
@@ -511,12 +522,12 @@ export class FilesystemTools {
                   editLine = before.split("\n").length;
 
                   const existingLeaf = this.app.workspace.getLeavesOfType("markdown").find(
-                    (l) => (l.view as any)?.file?.path === file.path
+                    (l) => (l.view as MarkdownViewExt).file?.path === file.path
                   );
 
                   if (existingLeaf) {
-                    const view = existingLeaf.view as any;
-                    if (view?.editor) {
+                    const view = existingLeaf.view as MarkdownViewExt;
+                    if (view.editor) {
                       const pos = { line: Math.max(0, editLine - 1), ch: 0 };
                       view.editor.setCursor(pos);
                       view.editor.scrollIntoView({ from: pos, to: pos }, true);
@@ -524,7 +535,7 @@ export class FilesystemTools {
                   } else {
                     await this.app.workspace.openLinkText(file.path, "", true);
                     const leaf = this.app.workspace.getMostRecentLeaf();
-                    const view = leaf?.view as any;
+                    const view = leaf ? (leaf.view as MarkdownViewExt) : null;
                     if (view?.editor) {
                       const pos = { line: Math.max(0, editLine - 1), ch: 0 };
                       view.editor.setCursor(pos);
@@ -534,7 +545,7 @@ export class FilesystemTools {
                 }
               }
 
-              const blocks: any[] = [
+              const blocks: McpTextContent[] = [
                 { type: "text", text: `Edited: ${normalized}${editLine ? ` (line ${editLine})` : ""}${suppressed}` },
               ];
               if (LINK_MARKER.test(newContent)) {
@@ -547,17 +558,21 @@ export class FilesystemTools {
                 }
               }
               reply({ result: { content: blocks } });
-            } catch (err: any) {
-              errorReply(reply, `vault_edit failed: ${err.message}`);
+            } catch (err: unknown) {
+              errorReply(reply, `vault_edit failed: ${getErrorMessage(err)}`);
             }
           }),
       },
       // --- vault_search ---
       {
         name: "vault_search",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
-            const { pattern, extensions, path, max_results, max_chars, files_only } = args || {};
+            const { pattern, extensions, path, max_results, max_chars, files_only } = args;
             if (!pattern || typeof pattern !== "string") {
               return errorReply(reply, "pattern is required");
             }
@@ -568,8 +583,8 @@ export class FilesystemTools {
             let regex: RegExp;
             try {
               regex = new RegExp(pattern, "m");
-            } catch (err: any) {
-              return errorReply(reply, `Invalid regex pattern: ${err?.message || err}`);
+            } catch (err: unknown) {
+              return errorReply(reply, `Invalid regex pattern: ${getErrorMessage(err)}`);
             }
 
             const TEXT_EXTENSIONS = new Set(["md", "txt", "sh", "py", "mjs", "json", "csv", "yml", "yaml"]);
@@ -673,17 +688,22 @@ export class FilesystemTools {
             }
 
             textReply(reply, body);
-          } catch (err: any) {
-            errorReply(reply, `vault_search failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `vault_search failed: ${getErrorMessage(err)}`);
           }
         },
       },
       // --- vault_find ---
       {
         name: "vault_find",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
-            const { pattern = "**/*", path } = args || {};
+            const pattern = args.pattern === undefined ? "**/*" : args.pattern;
+            const path = args.path;
             if (typeof pattern !== "string") {
               return errorReply(reply, "pattern must be a string");
             }
@@ -714,19 +734,24 @@ export class FilesystemTools {
               .map((f) => f.path);
 
             textReply(reply, matched.length ? matched.join("\n") : "No files found");
-          } catch (err: any) {
-            errorReply(reply, `vault_find failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `vault_find failed: ${getErrorMessage(err)}`);
           }
         },
       },
       // --- vault_recent ---
       {
         name: "vault_recent",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
-            const { days = 5, limit = 100 } = args || {};
-            const safeDays = Math.max(0.01, Math.min(Number(days) || 5, 3650));
-            const safeLimit = Math.min(Math.max(1, Math.floor(Number(limit) || 100)), 500);
+            const rawDays = Number(args.days ?? 5);
+            const rawLimit = Number(args.limit ?? 100);
+            const safeDays = Math.max(0.01, Math.min(Number.isFinite(rawDays) ? rawDays : 5, 3650));
+            const safeLimit = Math.min(Math.max(1, Math.floor(Number.isFinite(rawLimit) ? rawLimit : 100)), 500);
             const cutoff = Date.now() - safeDays * 86400000;
             const files = this.app.vault.getFiles();
             const recent = files
@@ -741,18 +766,23 @@ export class FilesystemTools {
               .map((f) => `${new Date(f.stat.mtime).toISOString()} ${f.path}`);
 
             textReply(reply, recent.length ? recent.join("\n") : `No files modified in the last ${safeDays} days`);
-          } catch (err: any) {
-            errorReply(reply, `vault_recent failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `vault_recent failed: ${getErrorMessage(err)}`);
           }
         },
       },
       // --- vault_delete ---
       {
         name: "vault_delete",
-        handler: (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) =>
+        handler: (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) =>
           withMutationLock(async () => {
             try {
-              const { path, recursive = false } = args || {};
+              const path = args.path;
+              const recursive = Boolean(args.recursive);
               if (!path || typeof path !== "string") {
                 return errorReply(reply, "path is required");
               }
@@ -767,25 +797,29 @@ export class FilesystemTools {
                 if (recursive && scope.isRestricted) {
                   await this.verifyRecursiveDeleteScope(normalized, scope);
                 }
-                await (this.app.vault.adapter as any).rmdir(normalized, !!recursive);
+                await this.app.vault.adapter.rmdir(normalized, recursive);
                 textReply(reply, `Deleted directory: ${normalized}`);
                 return;
               }
 
               await this.app.vault.adapter.remove(normalized);
               textReply(reply, `Deleted: ${normalized}`);
-            } catch (err: any) {
-              errorReply(reply, `vault_delete failed: ${err.message}`);
+            } catch (err: unknown) {
+              errorReply(reply, `vault_delete failed: ${getErrorMessage(err)}`);
             }
           }),
       },
       // --- vault_create_dir ---
       {
         name: "vault_create_dir",
-        handler: (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) =>
+        handler: (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) =>
           withMutationLock(async () => {
             try {
-              const { path } = args || {};
+              const path = args.path;
               if (!path || typeof path !== "string") {
                 return errorReply(reply, "path is required");
               }
@@ -793,17 +827,21 @@ export class FilesystemTools {
               const normalized = this.resolveSafePath(path, scope, { allowNonExistent: true });
               await this.app.vault.adapter.mkdir(normalized);
               textReply(reply, `Created directory: ${normalized}`);
-            } catch (err: any) {
-              errorReply(reply, `vault_create_dir failed: ${err.message}`);
+            } catch (err: unknown) {
+              errorReply(reply, `vault_create_dir failed: ${getErrorMessage(err)}`);
             }
           }),
       },
       // --- vault_file_info ---
       {
         name: "vault_file_info",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
-            const { path } = args || {};
+            const path = args.path;
             if (!path || typeof path !== "string") {
               return errorReply(reply, "path is required");
             }
@@ -832,19 +870,23 @@ export class FilesystemTools {
                 2
               )
             );
-          } catch (err: any) {
-            errorReply(reply, `vault_file_info failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `vault_file_info failed: ${getErrorMessage(err)}`);
           }
         },
       },
       // --- vault_list_dir ---
       {
         name: "vault_list_dir",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
-            const { path = "" } = args || {};
-            const onlySubdirs = typeof path === "string" && path.endsWith("/*/");
-            const targetPath = onlySubdirs ? path.slice(0, -3) : path;
+            const rawPath = args.path === undefined ? "" : args.path;
+            const onlySubdirs = typeof rawPath === "string" && rawPath.endsWith("/*/");
+            const targetPath = onlySubdirs && typeof rawPath === "string" ? rawPath.slice(0, -3) : rawPath;
             const normalized = this.resolveSafePath(targetPath, scope, {
               allowRoot: true,
               isDir: true,
@@ -867,15 +909,15 @@ export class FilesystemTools {
             }
 
             textReply(reply, result || "(empty)");
-          } catch (err: any) {
-            errorReply(reply, `vault_list_dir failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `vault_list_dir failed: ${getErrorMessage(err)}`);
           }
         },
       },
       // --- vault_get_date ---
       {
         name: "vault_get_date",
-        handler: async (_args: any, reply: (msg: any) => void) => {
+        handler: async (_args: Record<string, unknown>, reply: McpReplyFunction) => {
           const d = new Date();
           const yyyy = d.getFullYear();
           const mm = String(d.getMonth() + 1).padStart(2, "0");

@@ -37,10 +37,13 @@ describe("normalizeVaultRelPath", () => {
 
 	it("blocks Obsidian config directory (.obsidian or custom)", () => {
 		assert.throws(
-			() => normalizeVaultRelPath(".obsidian/plugins/mcp-bridge/main.js"),
+			() => normalizeVaultRelPath(".obsidian/plugins/mcp-bridge/main.js", { configDir: ".obsidian" }),
 			/configuration directory/i
 		);
-		assert.throws(() => normalizeVaultRelPath("./.OBSIDIAN"), /configuration directory/i);
+		assert.throws(
+			() => normalizeVaultRelPath("./.OBSIDIAN", { configDir: ".obsidian" }),
+			/configuration directory/i
+		);
 		assert.throws(
 			() => normalizeVaultRelPath(".custom-cfg/data.json", { configDir: ".custom-cfg" }),
 			/configuration directory/i

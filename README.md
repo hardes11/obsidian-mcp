@@ -59,25 +59,25 @@ Direct HTTP / SSE (OpenCode, stream-based clients)     McpHttpServer (127.0.0.1:
 
 ## Installation
 
-### From Prebuilt Release / BRAT
+### From Community Plugins / Prebuilt Release / BRAT
 
-You can install prebuilt binaries (`main.js`, `manifest.json`, and `obsidian-mcp-stdio.js`) from [GitHub Releases](https://github.com/hardes11/obsidian-mcp/releases), or install via the Obsidian **BRAT** plugin using `https://github.com/hardes11/obsidian-mcp`.
+Install **MCP Bridge** from Obsidian's Community Plugins directory, download prebuilt plugin assets (`main.js`, `manifest.json`, `styles.css`) from [GitHub Releases](https://github.com/hardes11/obsidian-mcp/releases), or add `https://github.com/hardes11/obsidian-mcp` via **BRAT**.
 
-### From Source
+### From Source (Plugin + `obsidian-mcp-stdio` CLI)
 
 Clone the repository **outside** your Obsidian vault so `.git` and `node_modules` stay out of `.obsidian`:
 
 ```bash
 git clone https://github.com/hardes11/obsidian-mcp.git
 cd obsidian-mcp
-npm install && npm run build && npm run build:cli
+npm ci && npm run build && npm run build:cli
 
-# Copies main.js + manifest.json to <vault>/.obsidian/plugins/mcp-bridge/
+# Copies main.js + manifest.json + styles.css to <vault>/.obsidian/plugins/mcp-bridge/
 # and installs obsidian-mcp-stdio to ~/.local/bin/obsidian-mcp-stdio (Linux/macOS)
 ./install.sh /path/to/your/vault
 ```
 
-*(On Windows, copy `main.js` and `manifest.json` into `<vault>\.obsidian\plugins\mcp-bridge\` and point your MCP client to `node C:\path\to\obsidian-mcp\obsidian-mcp-stdio.js`.)*
+*(On Windows, copy `main.js`, `manifest.json`, and `styles.css` into `<vault>\.obsidian\plugins\mcp-bridge\` and point your MCP client to `node C:\path\to\obsidian-mcp\obsidian-mcp-stdio.js`.)*
 
 Then enable **MCP Bridge** in **Obsidian -> Settings -> Community plugins**.
 

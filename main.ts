@@ -1,7 +1,9 @@
 import { Plugin, Notice } from "obsidian";
 import { McpHttpServer, McpHttpServerConfig } from "./src/mcp/http-server";
-import { McpRequest } from "./src/mcp/types";
-import { ToolRegistry } from "./src/shared/tool-registry";
+import { McpRequest, McpReplyFunction } from "./src/mcp/types";
+import { ToolDefinition, ToolImplementation, ToolRegistry } from "./src/shared/tool-registry";
+import { PathScope } from "./src/shared/path-scope";
+import { getErrorMessage, isRecord, ObsidianAppExt } from "./src/shared/tool-helpers";
 import { GeneralTools, GENERAL_TOOL_DEFINITIONS } from "./src/tools/general-tools";
 import {
   FilesystemTools,
@@ -29,7 +31,7 @@ export default class McpBridgePlugin extends Plugin {
   private authToken = "";
   private migratedLegacyToken = "";
 
-  async onload() {
+  async onload(): Promise<void> {
     setFilesystemToolsUnloaded(false);
     await this.loadSettings();
     this.addSettingTab(new McpBridgeSettingTab(this.app, this));
@@ -66,15 +68,15 @@ export default class McpBridgePlugin extends Plugin {
 
     try {
       writePortToken(port, token);
-    } catch (err) {
+    } catch (err: unknown) {
       console.error("[MCP Bridge] Failed to write token file:", err);
     }
     return token;
   }
 
   private registerToolClass(
-    definitions: { name: string }[],
-    implementations: { name: string }[]
+    definitions: ToolDefinition[],
+    implementations: ToolImplementation[]
   ): void {
     if (definitions.length !== implementations.length) {
       throw new Error(
@@ -82,8 +84,8 @@ export default class McpBridgePlugin extends Plugin {
       );
     }
     for (let i = 0; i < definitions.length; i++) {
-      const def = definitions[i] as any;
-      const impl = implementations[i] as any;
+      const def = definitions[i];
+      const impl = implementations[i];
       if (!impl || def.name !== impl.name) {
         throw new Error(`Tool definition/implementation mismatch for ${def.name}`);
       }
@@ -114,11 +116,11 @@ export default class McpBridgePlugin extends Plugin {
       this.ensureAuthTokenForPort(this.settings.mcpHttpPort);
 
       const config: McpHttpServerConfig = {
-        onMessage: (request: McpRequest, reply: any, scope) => {
+        onMessage: (request: McpRequest, reply: McpReplyFunction, scope?: PathScope) => {
           void this.toolRegistry.handleToolCall(request, reply, scope);
         },
         onReload: async () => {
-          const plugins = (this.app as any).plugins;
+          const plugins = (this.app as ObsidianAppExt).plugins;
           const id = this.manifest.id;
           if (plugins?.disablePlugin && plugins?.enablePlugin) {
             await plugins.disablePlugin(id);
@@ -129,7 +131,8 @@ export default class McpBridgePlugin extends Plugin {
           name: `${this.manifest.id} (${vaultName})`,
           version: this.manifest.version,
         },
-        getToolDefinitions: (scope) => this.toolRegistry.getToolDefinitions(undefined, scope),
+        getToolDefinitions: (scope?: PathScope) =>
+          this.toolRegistry.getToolDefinitions(undefined, scope),
         getAuthToken: () => this.authToken,
       };
 
@@ -138,8 +141,8 @@ export default class McpBridgePlugin extends Plugin {
       this.ensureAuthTokenForPort(port);
 
       new Notice(`MCP Bridge (${vaultName}) running on port ${port}`, 5000);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
+    } catch (error: unknown) {
+      const msg = getErrorMessage(error);
       console.error("[MCP Bridge] Failed to start HTTP server:", msg);
       new Notice(`MCP Bridge failed to start: ${msg}`, 8000);
     }
@@ -150,19 +153,20 @@ export default class McpBridgePlugin extends Plugin {
     await this.startHttpServer();
   }
 
-  async loadSettings() {
-    const raw = (await this.loadData()) as Record<string, any> | null;
-    const migratedToken = typeof raw?.authToken === "string" ? raw.authToken : "";
+  async loadSettings(): Promise<void> {
+    const loaded: unknown = await this.loadData();
+    const raw = isRecord(loaded) ? loaded : {};
+    const migratedToken = typeof raw.authToken === "string" ? raw.authToken : "";
 
     this.settings = {
       mcpHttpPort:
-        typeof raw?.mcpHttpPort === "number" ? raw.mcpHttpPort : DEFAULT_SETTINGS.mcpHttpPort,
+        typeof raw.mcpHttpPort === "number" ? raw.mcpHttpPort : DEFAULT_SETTINGS.mcpHttpPort,
       defaultModel:
-        typeof raw?.defaultModel === "string" ? raw.defaultModel : DEFAULT_SETTINGS.defaultModel,
+        typeof raw.defaultModel === "string" ? raw.defaultModel : DEFAULT_SETTINGS.defaultModel,
       tokenCacheDir:
-        typeof raw?.tokenCacheDir === "string" ? raw.tokenCacheDir : DEFAULT_SETTINGS.tokenCacheDir,
+        typeof raw.tokenCacheDir === "string" ? raw.tokenCacheDir : DEFAULT_SETTINGS.tokenCacheDir,
       autoOpenNotes:
-        typeof raw?.autoOpenNotes === "boolean" ? raw.autoOpenNotes : DEFAULT_SETTINGS.autoOpenNotes,
+        typeof raw.autoOpenNotes === "boolean" ? raw.autoOpenNotes : DEFAULT_SETTINGS.autoOpenNotes,
     };
 
     if (migratedToken) {
@@ -177,12 +181,12 @@ export default class McpBridgePlugin extends Plugin {
     const port = this.httpServer?.serverPort || this.settings.mcpHttpPort;
     try {
       writePortToken(port, this.authToken);
-    } catch (err) {
+    } catch (err: unknown) {
       console.error("[MCP Bridge] Failed to write token file:", err);
     }
   }
 
-  async saveSettings() {
+  async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
   }
 }

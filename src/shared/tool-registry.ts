@@ -1,9 +1,14 @@
 import { Tool, McpRequest, McpReplyFunction } from "../mcp/types";
 import { PathScope, UNRESTRICTED_SCOPE } from "./path-scope";
+import { getErrorMessage, isRecord } from "./tool-helpers";
 
 export interface ToolImplementation {
 	name: string;
-	handler: (args: any, reply: McpReplyFunction, scope?: PathScope) => Promise<void>;
+	handler: (
+		args: Record<string, unknown>,
+		reply: McpReplyFunction,
+		scope?: PathScope
+	) => Promise<void>;
 }
 
 export interface ToolDefinition extends Tool {
@@ -37,7 +42,9 @@ export class ToolRegistry {
 		reply: McpReplyFunction,
 		scope: PathScope = UNRESTRICTED_SCOPE
 	): Promise<void> {
-		const { name, arguments: args } = req.params || {};
+		const params = req.params;
+		const name = params?.name;
+		const args = isRecord(params?.arguments) ? params.arguments : {};
 
 		if (!name || typeof name !== "string") {
 			return reply({
@@ -69,12 +76,11 @@ export class ToolRegistry {
 
 		try {
 			await tool.implementation.handler(args, reply, scope);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+		} catch (error: unknown) {
 			reply({
 				error: {
 					code: -32603,
-					message: `failed to call tool ${name}: ${message}`,
+					message: `failed to call tool ${name}: ${getErrorMessage(error)}`,
 				},
 			});
 		}
@@ -85,7 +91,7 @@ export class ToolRegistry {
 		for (const { definition } of this.tools.values()) {
 			if (!scope.isToolAllowed(definition.name)) continue;
 			if (!category || definition.category === category) {
-				const { category: _, ...toolDef } = definition;
+				const { category: _category, ...toolDef } = definition;
 				definitions.push(toolDef);
 			}
 		}

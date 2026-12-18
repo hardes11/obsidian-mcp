@@ -1,8 +1,13 @@
 import { App } from "obsidian";
 import { ToolImplementation, ToolDefinition } from "../shared/tool-registry";
+import { McpReplyFunction } from "../mcp/types";
 import { PathScope, UNRESTRICTED_SCOPE } from "../shared/path-scope";
 import { normalizePathPrefix } from "../obsidian/utils";
 import { matchesPathPrefix } from "../shared/vault-path";
+import {
+	ObsidianAppExt,
+	errorReply,
+} from "../shared/tool-helpers";
 
 interface VectorSearchChunk {
 	path: string;
@@ -22,6 +27,16 @@ interface VectorSearchPlugin {
 		searchThreshold: number;
 		maxResults: number;
 	};
+}
+
+interface ScoredSearchResult {
+	path: string;
+	title: string;
+	similarity: number;
+	startLine: number;
+	endLine: number;
+	chunkIndex: number;
+	totalChunks: number;
 }
 
 export const RAG_TOOL_DEFINITIONS: ToolDefinition[] = [
@@ -88,16 +103,18 @@ export class RagTools {
 	constructor(private app: App) {}
 
 	private getVectorSearchPlugin(): VectorSearchPlugin | null {
-		const plugins = (this.app as any).plugins?.plugins;
+		const plugins = (this.app as ObsidianAppExt).plugins?.plugins;
 		if (!plugins) return null;
-		return (plugins["vector-search"] as VectorSearchPlugin) || null;
+		const candidate = plugins["vector-search"];
+		return (candidate as VectorSearchPlugin | undefined) || null;
+	}
+
+	private getResolvedLinks(): Record<string, Record<string, number>> {
+		return this.app.metadataCache.resolvedLinks || {};
 	}
 
 	private buildReverseBacklinkMap(scope: PathScope): Map<string, string[]> {
-		const resolvedLinks = ((this.app.metadataCache as any).resolvedLinks || {}) as Record<
-			string,
-			Record<string, number>
-		>;
+		const resolvedLinks = this.getResolvedLinks();
 		const reverse = new Map<string, string[]>();
 		for (const [source, links] of Object.entries(resolvedLinks)) {
 			if (scope.isRestricted && !scope.isPathAllowed(source)) continue;
@@ -114,10 +131,7 @@ export class RagTools {
 	}
 
 	private getForwardLinks(filePath: string, scope: PathScope = UNRESTRICTED_SCOPE): string[] {
-		const resolvedLinks = ((this.app.metadataCache as any).resolvedLinks || {}) as Record<
-			string,
-			Record<string, number>
-		>;
+		const resolvedLinks = this.getResolvedLinks();
 		const links = resolvedLinks[filePath];
 		if (!links) return [];
 		const targets = Object.keys(links);
@@ -151,23 +165,13 @@ export class RagTools {
 		return Array.from(discovered);
 	}
 
-	private async runSemanticSearch(
+	private runSemanticSearch(
 		plugin: VectorSearchPlugin,
 		queryEmbedding: number[],
 		maxResults: number,
 		pathFilter?: string,
 		scope: PathScope = UNRESTRICTED_SCOPE
-	): Promise<
-		{
-			path: string;
-			title: string;
-			similarity: number;
-			startLine: number;
-			endLine: number;
-			chunkIndex: number;
-			totalChunks: number;
-		}[]
-	> {
+	): ScoredSearchResult[] {
 		const threshold = plugin.settings.searchThreshold ?? 0.5;
 		const normalizedFilter = normalizePathPrefix(pathFilter);
 
@@ -176,16 +180,7 @@ export class RagTools {
 			chunkCountByPath.set(chunk.path, (chunkCountByPath.get(chunk.path) || 0) + 1);
 		}
 
-		const scored: {
-			path: string;
-			title: string;
-			similarity: number;
-			startLine: number;
-			endLine: number;
-			chunkIndex: number;
-			totalChunks: number;
-		}[] = [];
-
+		const scored: ScoredSearchResult[] = [];
 		for (const chunk of plugin.vectorStore.values()) {
 			if (scope.isRestricted && !scope.isPathAllowed(chunk.path)) continue;
 			if (!matchesPathPrefix(chunk.path, normalizedFilter)) continue;
@@ -207,7 +202,7 @@ export class RagTools {
 		return scored.slice(0, maxResults);
 	}
 
-	private errorReply(reply: (msg: any) => void, message: string): void {
+	private jsonErrorResult(reply: McpReplyFunction, message: string): void {
 		reply({
 			result: {
 				content: [
@@ -234,22 +229,20 @@ export class RagTools {
 			{
 				name: "vault_semantic_search",
 				handler: async (
-					args: any,
-					reply: (msg: any) => void,
+					args: Record<string, unknown>,
+					reply: McpReplyFunction,
 					scope: PathScope = UNRESTRICTED_SCOPE
 				) => {
-					const { query, topK, pathFilter } = args || {};
+					const { query, topK, pathFilter } = args;
 
 					if (!query || typeof query !== "string") {
-						reply({
-							error: { code: -32602, message: "query is required (string)" },
-						});
+						errorReply(reply, "query is required (string)", -32602);
 						return;
 					}
 
 					const plugin = this.getVectorSearchPlugin();
 					if (!plugin) {
-						this.errorReply(
+						this.jsonErrorResult(
 							reply,
 							"Vector Search plugin is not installed or not enabled. Install it from Community Plugins and rebuild the vector index."
 						);
@@ -257,7 +250,7 @@ export class RagTools {
 					}
 
 					if (plugin.vectorStore.size === 0) {
-						this.errorReply(
+						this.jsonErrorResult(
 							reply,
 							"Vector index is empty. Open Vector Search plugin settings and rebuild the index first."
 						);
@@ -266,13 +259,23 @@ export class RagTools {
 
 					const queryEmbedding = await plugin.getEmbedding(query);
 					if (!queryEmbedding || !Array.isArray(queryEmbedding) || queryEmbedding.length === 0) {
-						this.errorReply(reply, "Failed to generate embedding. Is Ollama running?");
+						this.jsonErrorResult(reply, "Failed to generate embedding. Is Ollama running?");
 						return;
 					}
 
 					const rawTopK = Number(topK ?? plugin.settings.maxResults ?? 10);
-					const maxResults = Math.min(Math.max(1, Math.floor(Number.isFinite(rawTopK) ? rawTopK : 10)), 100);
-					const results = await this.runSemanticSearch(plugin, queryEmbedding, maxResults, pathFilter, scope);
+					const maxResults = Math.min(
+						Math.max(1, Math.floor(Number.isFinite(rawTopK) ? rawTopK : 10)),
+						100
+					);
+					const filterStr = typeof pathFilter === "string" ? pathFilter : undefined;
+					const results = this.runSemanticSearch(
+						plugin,
+						queryEmbedding,
+						maxResults,
+						filterStr,
+						scope
+					);
 					const totalIndexed = this.countScopedChunks(plugin, scope);
 
 					reply({
@@ -290,22 +293,20 @@ export class RagTools {
 			{
 				name: "vault_semantic_search_graph",
 				handler: async (
-					args: any,
-					reply: (msg: any) => void,
+					args: Record<string, unknown>,
+					reply: McpReplyFunction,
 					scope: PathScope = UNRESTRICTED_SCOPE
 				) => {
-					const { query, topK, pathFilter, graphDepth } = args || {};
+					const { query, topK, pathFilter, graphDepth } = args;
 
 					if (!query || typeof query !== "string") {
-						reply({
-							error: { code: -32602, message: "query is required (string)" },
-						});
+						errorReply(reply, "query is required (string)", -32602);
 						return;
 					}
 
 					const plugin = this.getVectorSearchPlugin();
 					if (!plugin) {
-						this.errorReply(
+						this.jsonErrorResult(
 							reply,
 							"Vector Search plugin is not installed or not enabled. Install it from Community Plugins and rebuild the vector index."
 						);
@@ -313,7 +314,7 @@ export class RagTools {
 					}
 
 					if (plugin.vectorStore.size === 0) {
-						this.errorReply(
+						this.jsonErrorResult(
 							reply,
 							"Vector index is empty. Open Vector Search plugin settings and rebuild the index first."
 						);
@@ -322,16 +323,26 @@ export class RagTools {
 
 					const queryEmbedding = await plugin.getEmbedding(query);
 					if (!queryEmbedding || !Array.isArray(queryEmbedding) || queryEmbedding.length === 0) {
-						this.errorReply(reply, "Failed to generate embedding. Is Ollama running?");
+						this.jsonErrorResult(reply, "Failed to generate embedding. Is Ollama running?");
 						return;
 					}
 
 					const rawTopK = Number(topK ?? plugin.settings.maxResults ?? 10);
-					const maxResults = Math.min(Math.max(1, Math.floor(Number.isFinite(rawTopK) ? rawTopK : 10)), 100);
+					const maxResults = Math.min(
+						Math.max(1, Math.floor(Number.isFinite(rawTopK) ? rawTopK : 10)),
+						100
+					);
 					const rawDepth = Number(graphDepth ?? 1);
 					const depth = Math.min(Math.max(0, Math.floor(Number.isFinite(rawDepth) ? rawDepth : 1)), 3);
+					const filterStr = typeof pathFilter === "string" ? pathFilter : undefined;
 
-					const baseResults = await this.runSemanticSearch(plugin, queryEmbedding, maxResults, pathFilter, scope);
+					const baseResults = this.runSemanticSearch(
+						plugin,
+						queryEmbedding,
+						maxResults,
+						filterStr,
+						scope
+					);
 					const resultPaths = Array.from(new Set(baseResults.map((r) => r.path)));
 					const reverseMap = this.buildReverseBacklinkMap(scope);
 					const expandedPaths = this.expandBacklinks(resultPaths, depth, reverseMap);

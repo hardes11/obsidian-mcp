@@ -1,10 +1,15 @@
 import esbuild from "esbuild";
 import fs from "node:fs";
+import { builtinModules } from "node:module";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 const TEST_DIR = "test";
 const OUT_DIR = "tmp/tests";
+const shimPath = path.resolve("src/shared/tiktoken-lite-shim.ts");
+const nodeExternals = builtinModules.flatMap((mod) =>
+	mod.startsWith("node:") ? [mod] : [mod, `node:${mod}`]
+);
 
 fs.rmSync(OUT_DIR, { recursive: true, force: true });
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -20,12 +25,23 @@ if (testFiles.length === 0) {
 	process.exit(1);
 }
 
+const tiktokenLitePlugin = {
+	name: "tiktoken-lite-shim",
+	setup(build) {
+		build.onResolve({ filter: /^js-tiktoken$/ }, () => ({
+			path: shimPath,
+		}));
+	},
+};
+
 await esbuild.build({
 	entryPoints: testFiles,
 	bundle: true,
+	plugins: [tiktokenLitePlugin],
+	external: nodeExternals,
 	outdir: OUT_DIR,
-	outExtension: { ".js": ".mjs" },
-	format: "esm",
+	outExtension: { ".js": ".cjs" },
+	format: "cjs",
 	platform: "node",
 	target: "node18",
 	logLevel: "warning",
@@ -33,7 +49,7 @@ await esbuild.build({
 
 const builtFiles = fs
 	.readdirSync(OUT_DIR)
-	.filter((f) => f.endsWith(".test.mjs"))
+	.filter((f) => f.endsWith(".test.cjs"))
 	.sort()
 	.map((f) => path.join(OUT_DIR, f));
 

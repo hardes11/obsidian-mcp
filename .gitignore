@@ -3,9 +3,8 @@
 *.iml
 .idea/
 
-# Dependencies & lockfile
+# Dependencies
 node_modules/
-package-lock.json
 
 # Compiled plugin & CLI bundles (built via npm run build / build:cli; attached to GitHub Releases)
 main.js

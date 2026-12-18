@@ -1,7 +1,7 @@
-import * as crypto from "crypto";
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 
 export const TOKEN_DIR = path.join(os.homedir(), ".config", "obsidian-mcp");
 export const TOKEN_FILE = path.join(TOKEN_DIR, "tokens.json");
@@ -24,7 +24,7 @@ export function extractPortFromUrl(urlStr: string): string {
 function readTokenMap(tokenFile = TOKEN_FILE): Record<string, string> {
 	try {
 		const raw = fs.readFileSync(tokenFile, "utf8");
-		const parsed = JSON.parse(raw);
+		const parsed: unknown = JSON.parse(raw);
 		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
 			const out: Record<string, string> = {};
 			for (const [k, v] of Object.entries(parsed)) {

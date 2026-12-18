@@ -10,17 +10,23 @@
     "moduleResolution": "node",
     "isolatedModules": true,
     "strictNullChecks": true,
+    "types": [
+      "node"
+    ],
     "lib": [
       "DOM",
       "ES2020"
     ]
   },
   "include": [
-    "**/*.ts"
+    "main.ts",
+    "src/**/*.ts"
   ],
   "exclude": [
+    "node_modules/**/*",
     "tmp/**/*",
     "test/**/*",
-    "scripts/**/*"
+    "scripts/**/*",
+    "cli/**/*"
   ]
 }

@@ -1,18 +1,12 @@
-import * as nodePath from "path";
+import * as nodePath from "node:path";
 import { App, FileSystemAdapter, TFile } from "obsidian";
 import { ToolImplementation, ToolDefinition } from "../shared/tool-registry";
+import { McpReplyFunction } from "../mcp/types";
 import { countTokens } from "tokenizer-core";
 import type { McpBridgeSettings } from "../settings";
 import { PathScope, UNRESTRICTED_SCOPE } from "../shared/path-scope";
 import { normalizeVaultRelPath, assertRealPathInsideVault } from "../shared/vault-path";
-
-function textReply(reply: (msg: any) => void, text: string): void {
-  reply({ result: { content: [{ type: "text", text }] } });
-}
-
-function errorReply(reply: (msg: any) => void, message: string): void {
-  reply({ error: { code: -32603, message } });
-}
+import { textReply, errorReply, getErrorMessage } from "../shared/tool-helpers";
 
 export const TOKEN_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
@@ -66,9 +60,14 @@ export class TokenTools {
     return [
       {
         name: "vault_count_tokens",
-        handler: async (args: any, reply: (msg: any) => void, scope: PathScope = UNRESTRICTED_SCOPE) => {
+        handler: async (
+          args: Record<string, unknown>,
+          reply: McpReplyFunction,
+          scope: PathScope = UNRESTRICTED_SCOPE
+        ) => {
           try {
-            const { path, model } = args || {};
+            const path = typeof args.path === "string" ? args.path : "";
+            const model = typeof args.model === "string" ? args.model : undefined;
             if (!path) return errorReply(reply, "path is required");
 
             const configDir = this.app.vault.configDir;
@@ -99,8 +98,8 @@ export class TokenTools {
             const result = await countTokens(text, resolvedModel, cacheDir);
 
             textReply(reply, JSON.stringify(result, null, 2));
-          } catch (err: any) {
-            errorReply(reply, `token count failed: ${err.message}`);
+          } catch (err: unknown) {
+            errorReply(reply, `token count failed: ${getErrorMessage(err)}`);
           }
         },
       },
