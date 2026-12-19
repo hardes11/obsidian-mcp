@@ -2,7 +2,7 @@
   "id": "mcp-bridge",
   "name": "MCP Bridge",
   "minAppVersion": "1.0.0",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Embedded dual-transport MCP server exposing vault files, metadata, backlinks, Dataview, Graph-RAG, and LLM token counting.",
   "author": "William Hardesty",
   "authorUrl": "https://github.com/hardes11",

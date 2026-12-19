@@ -9,7 +9,6 @@ import {
 } from "../shared/path-scope";
 
 const DEFAULT_MAX_BODY_BYTES = 25 * 1024 * 1024;
-const timerApi = typeof window !== "undefined" ? window : globalThis;
 
 class PayloadTooLargeError extends Error {
 	constructor(limit: number) {
@@ -33,7 +32,7 @@ interface Session {
 interface SSEStream {
 	response: http.ServerResponse;
 	sessionId: string;
-	pingInterval: ReturnType<typeof setInterval>;
+	pingInterval: number;
 }
 
 export interface ServerInfo {
@@ -133,7 +132,7 @@ export class McpHttpServer {
 
 	async stop(): Promise<void> {
 		for (const stream of this.activeStreams) {
-			timerApi.clearInterval(stream.pingInterval);
+			window.clearInterval(stream.pingInterval);
 			if (!stream.response.destroyed && !stream.response.writableEnded) {
 				stream.response.end();
 			}
@@ -290,7 +289,7 @@ export class McpHttpServer {
 		}
 
 		writeJsonResponse(res, 202, { status: "reloading" });
-		timerApi.setTimeout(() => {
+		window.setTimeout(() => {
 			try {
 				void Promise.resolve(this.config.onReload?.()).catch((err: unknown) => {
 					console.error("[MCP Bridge] Reload error:", err);
@@ -436,9 +435,9 @@ export class McpHttpServer {
 			Connection: "keep-alive",
 		});
 
-		const pingInterval = timerApi.setInterval(() => {
+		const pingInterval = window.setInterval(() => {
 			if (res.destroyed || res.writableEnded) {
-				timerApi.clearInterval(pingInterval);
+				window.clearInterval(pingInterval);
 				return;
 			}
 			this.sendSSEMessage(res, "ping", new Date().toISOString());
@@ -457,7 +456,7 @@ export class McpHttpServer {
 		this.sendSSEMessage(res, "endpoint", messagesEndpoint);
 
 		req.on("close", () => {
-			timerApi.clearInterval(pingInterval);
+			window.clearInterval(pingInterval);
 			this.activeStreams.delete(stream);
 			this.sessions.delete(sessionId);
 			this.config.onDisconnection?.();

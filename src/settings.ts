@@ -18,18 +18,19 @@ export const DEFAULT_SETTINGS: McpBridgeSettings = {
 
 export class McpBridgeSettingTab extends PluginSettingTab {
   plugin: McpBridgePlugin;
+  private statusSetting: Setting | null = null;
 
   constructor(app: App, plugin: McpBridgePlugin) {
     super(app, plugin);
     this.plugin = plugin;
   }
 
-  private refresh(): void {
-    if (typeof this.update === "function") {
-      this.update();
-    } else {
-      this.renderLegacy();
-    }
+  private buildTokenDesc(): string {
+    const token = this.plugin.getAuthToken();
+    const tokenPreview = token
+      ? `${token.slice(0, 8)}...${token.slice(-4)}`
+      : "(not generated)";
+    return `Required in Authorization: Bearer <token> for all endpoints. Stored only in ~/.config/obsidian-mcp/tokens.json (0600), not inside the vault. Current: ${tokenPreview}`;
   }
 
   getSettingDefinitions(): SettingDefinitionItem[] {
@@ -136,6 +137,7 @@ export class McpBridgeSettingTab extends PluginSettingTab {
   }
 
   private populateStatusSetting(setting: Setting): void {
+    this.statusSetting = setting;
     const port = this.plugin.httpServer?.serverPort;
     const clients = this.plugin.httpServer?.clientCount ?? 0;
 
@@ -180,7 +182,9 @@ export class McpBridgeSettingTab extends PluginSettingTab {
           }
           if (port !== this.plugin.httpServer?.serverPort) {
             await this.plugin.restartServer();
-            this.refresh();
+            if (this.statusSetting?.settingEl.isConnected) {
+              this.populateStatusSetting(this.statusSetting);
+            }
           }
         })();
       });
@@ -188,15 +192,8 @@ export class McpBridgeSettingTab extends PluginSettingTab {
   }
 
   private populateTokenSetting(setting: Setting): void {
-    const token = this.plugin.getAuthToken();
-    const tokenPreview = token
-      ? `${token.slice(0, 8)}...${token.slice(-4)}`
-      : "(not generated)";
-
     setting
-      .setDesc(
-        `Required in Authorization: Bearer <token> for all endpoints. Stored only in ~/.config/obsidian-mcp/tokens.json (0600), not inside the vault. Current: ${tokenPreview}`
-      )
+      .setDesc(this.buildTokenDesc())
       .addButton((btn) => {
         btn.setButtonText("Copy token").onClick(async () => {
           const currentToken = this.plugin.getAuthToken();
@@ -209,7 +206,7 @@ export class McpBridgeSettingTab extends PluginSettingTab {
         btn.setButtonText("Regenerate").onClick(async () => {
           await this.plugin.regenerateAuthToken();
           new Notice("MCP auth token regenerated");
-          this.refresh();
+          setting.setDesc(this.buildTokenDesc());
         });
       });
   }

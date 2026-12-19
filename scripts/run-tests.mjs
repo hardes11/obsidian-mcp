@@ -37,6 +37,9 @@ const tiktokenLitePlugin = {
 await esbuild.build({
 	entryPoints: testFiles,
 	bundle: true,
+	banner: {
+		js: "if (typeof window === 'undefined') { global.window = { setTimeout, clearTimeout, setInterval, clearInterval }; }",
+	},
 	plugins: [tiktokenLitePlugin],
 	external: nodeExternals,
 	outdir: OUT_DIR,

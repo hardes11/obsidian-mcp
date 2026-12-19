@@ -1,6 +1,6 @@
 {
   "name": "obsidian-mcp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Embedded dual-transport MCP server for Obsidian — vault files, metadata, backlinks, Dataview, Graph-RAG, and LLM token counting for any MCP client.",
   "main": "main.js",
   "scripts": {

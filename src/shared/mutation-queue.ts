@@ -27,16 +27,15 @@ export async function waitForCacheResolve(
   if (!paths.length) return;
   const cache = app.metadataCache;
   const pending = new Set(paths);
-  const timerApi = typeof window !== "undefined" ? window : globalThis;
 
   await new Promise<void>((resolve) => {
     let settled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let timer: number | null = null;
     let ref: EventRef | null = null;
     const finish = () => {
       if (settled) return;
       settled = true;
-      if (timer !== null) timerApi.clearTimeout(timer);
+      if (timer !== null) window.clearTimeout(timer);
       if (ref) cache.offref(ref);
       resolve();
     };
@@ -46,6 +45,6 @@ export async function waitForCacheResolve(
         if (pending.size === 0) finish();
       }
     });
-    timer = timerApi.setTimeout(finish, timeoutMs);
+    timer = window.setTimeout(finish, timeoutMs);
   });
 }
